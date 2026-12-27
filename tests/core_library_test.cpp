@@ -1,6 +1,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -42,6 +43,59 @@ struct Line {
   std::uint64_t x2;
   std::uint64_t y2;
 };
+
+constexpr std::size_t kTerminalWidthPixels = 12;
+constexpr std::size_t kTerminalHeightPixels = 24;
+constexpr std::size_t kTerminalWidthBytes = kTerminalWidthPixels * sizeof(std::uint32_t);
+constexpr std::size_t kFontWidthPixels = 6;
+constexpr std::size_t kFontHeightPixels = 12;
+constexpr std::uint32_t kTerminalForegroundColor = 0x00A1B2C3U;
+constexpr std::uint32_t kTerminalBackgroundColor = 0x11223344U;
+constexpr std::uint32_t kTerminalCursorBackgroundColor = 0x11DDCCBBU;
+
+struct TerminalState {
+  std::uint64_t width;
+  std::uint64_t height;
+  std::uint64_t address;
+  std::uint64_t size_byte;
+  std::uint64_t scanline_byte;
+  std::uint64_t pointer;
+  std::uint64_t width_char;
+  std::uint64_t height_char;
+  std::uint64_t scanline_char;
+  std::uint32_t cursor_x;
+  std::uint32_t cursor_y;
+  std::uint64_t lock;
+  std::uint32_t foreground_color;
+  std::uint32_t background_color;
+};
+static_assert(sizeof(TerminalState) == 96);
+static_assert(offsetof(TerminalState, cursor_x) == 72);
+static_assert(offsetof(TerminalState, lock) == 80);
+static_assert(offsetof(TerminalState, background_color) == 92);
+
+using TerminalPixels = std::array<std::uint32_t, kTerminalWidthPixels * kTerminalHeightPixels>;
+
+std::array<std::uint8_t, 4> ColorBytes(std::uint32_t color) {
+  return {static_cast<std::uint8_t>(color), static_cast<std::uint8_t>(color >> 8U),
+          static_cast<std::uint8_t>(color >> 16U), static_cast<std::uint8_t>(color >> 24U)};
+}
+
+void InitializeTerminal(TerminalState& terminal, TerminalPixels& pixels) {
+  pixels.fill(0xDEADBEEFU);
+  terminal = {};
+  terminal.width = static_cast<std::uint64_t>(kTerminalWidthPixels);
+  terminal.height = static_cast<std::uint64_t>(kTerminalHeightPixels);
+  terminal.address = AddressOf(pixels.data());
+  terminal.size_byte = static_cast<std::uint64_t>(pixels.size() * sizeof(std::uint32_t));
+  terminal.scanline_byte = static_cast<std::uint64_t>(kTerminalWidthBytes);
+  terminal.foreground_color = kTerminalForegroundColor;
+  terminal.background_color = kTerminalBackgroundColor;
+
+  CoreRegisters input;
+  input.r8 = AddressOf(&terminal);
+  static_cast<void>(Invoke(CoreFunction::kTerminal, input));
+}
 
 }  // namespace
 
@@ -333,6 +387,30 @@ LUNA_KUNIT_TEST(LibraryCore, BitFind) {
   LUNA_KUNIT_EXPECT_EQ(CarryFlag(Invoke(CoreFunction::kBitFind, empty_input)), 1U);
 }
 
+LUNA_KUNIT_TEST(LibraryCore, ColorAlpha) {
+  struct ColorCase {
+    std::uint32_t weighted;
+    std::uint32_t base;
+    std::uint32_t expected;
+  };
+  constexpr std::array<ColorCase, 5> kCases = {
+      ColorCase{.weighted = 0x80402010U, .base = 0xFFEEDDCCU, .expected = 0x00967E6DU},
+      ColorCase{.weighted = 0x00112233U, .base = 0x00000000U, .expected = 0x00000000U},
+      ColorCase{.weighted = 0x00112233U, .base = 0xFFFFFFFFU, .expected = 0x00FFFFFFU},
+      ColorCase{.weighted = 0x40102030U, .base = 0x80C0A0E0U, .expected = 0x003B3F5BU},
+      ColorCase{.weighted = 0xFF112233U, .base = 0xFFEEDDCCU, .expected = 0x00EDDCCBU},
+  };
+  for (const ColorCase& test_case : kCases) {
+    const std::array<std::uint8_t, 4> weighted = ColorBytes(test_case.weighted);
+    const std::array<std::uint8_t, 4> base = ColorBytes(test_case.base);
+    CoreRegisters input;
+    input.rsi = AddressOf(weighted.data());
+    input.rdi = AddressOf(base.data());
+    const CoreRegisters output = Invoke(CoreFunction::kColorAlpha, input);
+    LUNA_KUNIT_EXPECT_EQ(output.rax, static_cast<std::uint64_t>(test_case.expected));
+  }
+}
+
 LUNA_KUNIT_TEST(LibraryCore, ColorAlphaInvert) {
   std::array<std::uint8_t, 12> pixels = {
       0x11, 0x22, 0x33, 0x00, 0x44, 0x55, 0x66, 0x02, 0x77, 0x88, 0x99, 0xFF,
@@ -377,5 +455,95 @@ LUNA_KUNIT_TEST(LibraryCore, Bresenham) {
   for (std::size_t index = 0; index < 3; ++index) {
     LUNA_KUNIT_EXPECT_EQ(luna_kunit_pixel_x.at(index), index);
     LUNA_KUNIT_EXPECT_EQ(luna_kunit_pixel_y.at(index), index);
+  }
+}
+
+LUNA_KUNIT_TEST(LibraryCore, TerminalInit) {
+  TerminalState terminal{};
+  TerminalPixels pixels{};
+  InitializeTerminal(terminal, pixels);
+
+  LUNA_KUNIT_EXPECT_EQ(terminal.width_char, 2U);
+  LUNA_KUNIT_EXPECT_EQ(terminal.height_char, 2U);
+  LUNA_KUNIT_EXPECT_EQ(terminal.scanline_char,
+                       static_cast<std::uint64_t>(kFontHeightPixels * kTerminalWidthBytes));
+  LUNA_KUNIT_EXPECT_EQ(terminal.cursor_x, 0U);
+  LUNA_KUNIT_EXPECT_EQ(terminal.cursor_y, 0U);
+  LUNA_KUNIT_EXPECT_EQ(terminal.lock, 0U);
+  LUNA_KUNIT_EXPECT_EQ(terminal.pointer, AddressOf(pixels.data()));
+
+  for (std::size_t row = 0; row < kTerminalHeightPixels; ++row) {
+    for (std::size_t col = 0; col < kTerminalWidthPixels; ++col) {
+      const std::uint32_t expected = (row < kFontHeightPixels && col == 0)
+                                         ? kTerminalCursorBackgroundColor
+                                         : kTerminalBackgroundColor;
+      LUNA_KUNIT_EXPECT_EQ(pixels.at(row * kTerminalWidthPixels + col), expected);
+    }
+  }
+}
+
+LUNA_KUNIT_TEST(LibraryCore, TerminalChar) {
+  TerminalState terminal{};
+  TerminalPixels pixels{};
+  InitializeTerminal(terminal, pixels);
+
+  CoreRegisters input;
+  input.rax = static_cast<std::uint64_t>('A');
+  input.rcx = 1;
+  input.r8 = AddressOf(&terminal);
+  static_cast<void>(Invoke(CoreFunction::kTerminalChar, input));
+
+  constexpr std::array<std::uint8_t, kFontHeightPixels> kGlyphA = {
+      0x00, 0x00, 0x1C, 0x22, 0x22, 0x22, 0x3E, 0x22, 0x22, 0x22, 0x00, 0x00,
+  };
+  LUNA_KUNIT_EXPECT_EQ(terminal.cursor_x, 1U);
+  LUNA_KUNIT_EXPECT_EQ(terminal.cursor_y, 0U);
+  LUNA_KUNIT_EXPECT_EQ(terminal.pointer,
+                       AddressOf(pixels.data()) + kFontWidthPixels * sizeof(std::uint32_t));
+  LUNA_KUNIT_EXPECT_EQ(terminal.lock, 0U);
+
+  for (std::size_t row = 0; row < kTerminalHeightPixels; ++row) {
+    for (std::size_t col = 0; col < kTerminalWidthPixels; ++col) {
+      std::uint32_t expected = kTerminalBackgroundColor;
+      if (row < kFontHeightPixels && col < kFontWidthPixels) {
+        const std::uint8_t row_bits = kGlyphA.at(row);
+        const auto mask = static_cast<std::uint8_t>(1U << (kFontWidthPixels - 1 - col));
+        if ((row_bits & mask) != 0U) {
+          expected = kTerminalForegroundColor;
+        }
+      } else if (row < kFontHeightPixels && col == kFontWidthPixels) {
+        expected = kTerminalCursorBackgroundColor;
+      }
+      LUNA_KUNIT_EXPECT_EQ(pixels.at(row * kTerminalWidthPixels + col), expected);
+    }
+  }
+}
+
+LUNA_KUNIT_TEST(LibraryCore, TerminalScroll) {
+  TerminalState terminal{};
+  TerminalPixels pixels{};
+  InitializeTerminal(terminal, pixels);
+
+  for (std::size_t row = 0; row < kTerminalHeightPixels; ++row) {
+    for (std::size_t col = 0; col < kTerminalWidthPixels; ++col) {
+      pixels.at(row * kTerminalWidthPixels + col) =
+          static_cast<std::uint32_t>((row << 16U) | col);
+    }
+  }
+
+  CoreRegisters input;
+  input.r8 = AddressOf(&terminal);
+  static_cast<void>(Invoke(CoreFunction::kTerminalScroll, input));
+
+  for (std::size_t row = 0; row < kTerminalHeightPixels; ++row) {
+    for (std::size_t col = 0; col < kTerminalWidthPixels; ++col) {
+      std::uint32_t expected = kTerminalBackgroundColor;
+      if (row < kFontHeightPixels) {
+        const auto shifted =
+            static_cast<std::uint32_t>(((row + kFontHeightPixels) << 16U) | col);
+        expected = (col == 0) ? ((shifted & 0xFF000000U) | (~shifted & 0x00FFFFFFU)) : shifted;
+      }
+      LUNA_KUNIT_EXPECT_EQ(pixels.at(row * kTerminalWidthPixels + col), expected);
+    }
   }
 }

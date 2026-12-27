@@ -26,6 +26,7 @@ static_assert(sizeof(CoreRegisters) == 88);
 enum class CoreFunction : std::uint8_t {
   kBitFind = 0,
   kBresenham = 8,
+  kColorAlpha = 9,
   kColorAlphaInvert = 10,
   kIntegerToString = 13,
   kPageAlignUp = 14,
@@ -37,6 +38,9 @@ enum class CoreFunction : std::uint8_t {
   kStringToInteger = 20,
   kStringTrim = 21,
   kStringWordNext = 22,
+  kTerminal = 23,
+  kTerminalChar = 24,
+  kTerminalScroll = 34,
   kValueToSize = 38,
   kXorshift32 = 39,
 };
