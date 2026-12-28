@@ -45,6 +45,33 @@ struct Line {
   std::uint64_t y2;
 };
 
+struct PanicState {
+  const char* message;
+  std::uint64_t rax;
+  std::uint64_t rbx;
+  std::uint64_t rcx;
+  std::uint64_t rdx;
+  std::uint64_t rsi;
+  std::uint64_t rdi;
+  std::uint64_t rbp;
+  std::uint64_t rsp;
+  std::uint64_t r8;
+  std::uint64_t r9;
+  std::uint64_t r10;
+  std::uint64_t r11;
+  std::uint64_t r12;
+  std::uint64_t r13;
+  std::uint64_t r14;
+  std::uint64_t r15;
+  std::uint64_t rip;
+  std::uint64_t rflags;
+};
+static_assert(sizeof(PanicState) == 152);
+static_assert(offsetof(PanicState, rsp) == 64);
+static_assert(offsetof(PanicState, r8) == 72);
+static_assert(offsetof(PanicState, rip) == 136);
+static_assert(offsetof(PanicState, rflags) == 144);
+
 constexpr std::size_t kTerminalWidthPixels = 12;
 constexpr std::size_t kTerminalHeightPixels = 24;
 constexpr std::size_t kTerminalWidthBytes = kTerminalWidthPixels * sizeof(std::uint32_t);
@@ -1904,4 +1931,75 @@ LUNA_KUNIT_TEST(LibraryCore, BosuElementsSpecification) {
       Invoke(CoreFunction::kBosuElementsSpecification, input);
   LUNA_KUNIT_EXPECT_EQ(empty_output.r8, 0U);
   LUNA_KUNIT_EXPECT_EQ(empty_output.r9, 0U);
+}
+
+LUNA_KUNIT_TEST(LibraryCore, PanicFormat) {
+  const std::string message = "Error: test panic";
+  PanicState state{};
+  state.message = message.c_str();
+  state.rax = 0x0123456789ABCDEFULL;
+  state.rbx = 0x0011223344556677ULL;
+  state.rcx = 0x8899AABBCCDDEEFFULL;
+  state.rdx = 0x0000000000000000ULL;
+  state.rsi = 0x0000000000000001ULL;
+  state.rdi = 0xFFFFFFFFFFFFFFFFULL;
+  state.rbp = 0x0000700000000FFFULL;
+  state.rsp = 0x000070000000F000ULL;
+  state.r8 = 0x1000000000000000ULL;
+  state.r9 = 0xDEADBEEFCAFEBABEULL;
+  state.r10 = 0x1111111111111111ULL;
+  state.r11 = 0x2222222222222222ULL;
+  state.r12 = 0x3333333333333333ULL;
+  state.r13 = 0x4444444444444444ULL;
+  state.r14 = 0x5555555555555555ULL;
+  state.r15 = 0x6666666666666666ULL;
+  state.rip = 0x0000000000101234ULL;
+  state.rflags = 0x0000000000000246ULL;
+
+  std::array<char, 1024> buffer{};
+  buffer.fill('X');
+  CoreRegisters input;
+  input.rdi = AddressOf(&state);
+  input.rsi = AddressOf(buffer.data());
+  const CoreRegisters output = Invoke(CoreFunction::kPanicFormat, input);
+  const std::string expected =
+      "*** KERNEL PANIC ***\n"
+      "message: Error: test panic\n"
+      "rax=0123456789ABCDEF rbx=0011223344556677 rcx=8899AABBCCDDEEFF "
+      "rdx=0000000000000000\n"
+      "rsi=0000000000000001 rdi=FFFFFFFFFFFFFFFF rbp=0000700000000FFF "
+      "rsp=000070000000F000\n"
+      "r8 =1000000000000000 r9 =DEADBEEFCAFEBABE r10=1111111111111111 "
+      "r11=2222222222222222\n"
+      "r12=3333333333333333 r13=4444444444444444 r14=5555555555555555 "
+      "r15=6666666666666666\n"
+      "rip=0000000000101234 rflags=0000000000000246\n"
+      "system halted\n";
+  LUNA_KUNIT_EXPECT_EQ(output.rax, expected.size());
+  LUNA_KUNIT_EXPECT_EQ(std::string(buffer.data()), expected);
+  LUNA_KUNIT_EXPECT_EQ(buffer.at(expected.size()), '\0');
+  LUNA_KUNIT_EXPECT_EQ(buffer.at(expected.size() + 1), 'X');
+
+  PanicState empty_state{};
+  empty_state.message = nullptr;
+  buffer.fill('X');
+  input.rdi = AddressOf(&empty_state);
+  input.rsi = AddressOf(buffer.data());
+  const CoreRegisters empty_output = Invoke(CoreFunction::kPanicFormat, input);
+  const std::string empty_expected =
+      "*** KERNEL PANIC ***\n"
+      "message: (no message)\n"
+      "rax=0000000000000000 rbx=0000000000000000 rcx=0000000000000000 "
+      "rdx=0000000000000000\n"
+      "rsi=0000000000000000 rdi=0000000000000000 rbp=0000000000000000 "
+      "rsp=0000000000000000\n"
+      "r8 =0000000000000000 r9 =0000000000000000 r10=0000000000000000 "
+      "r11=0000000000000000\n"
+      "r12=0000000000000000 r13=0000000000000000 r14=0000000000000000 "
+      "r15=0000000000000000\n"
+      "rip=0000000000000000 rflags=0000000000000000\n"
+      "system halted\n";
+  LUNA_KUNIT_EXPECT_EQ(empty_output.rax, empty_expected.size());
+  LUNA_KUNIT_EXPECT_EQ(std::string(buffer.data()), empty_expected);
+  LUNA_KUNIT_EXPECT_EQ(buffer.at(empty_expected.size()), '\0');
 }

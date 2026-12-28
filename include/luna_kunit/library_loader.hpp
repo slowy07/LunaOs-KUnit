@@ -60,6 +60,7 @@ enum class CoreFunction : std::uint8_t {
   kTerminalString = 37,
   kValueToSize = 38,
   kXorshift32 = 39,
+  kPanicFormat = 40,
 };
 
 bool LoadCoreLibrary(const std::string& path, std::uintptr_t base_address, std::string& error);

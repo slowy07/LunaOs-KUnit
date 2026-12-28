@@ -15,8 +15,26 @@ cmake --build build
 metis test
 ```
 
-`metis build && metis test` works too. Tests run:
+`metis build && metis test` works too. CTest directly also works:
+
+```sh
+ctest --test-dir build --output-on-failure
+```
+
+Tests run:
 
 - `core_library`: native C++ tests executing `kernel/library.asm` routines.
 - `lunaos_qemu_selftests`: when the LunaOS tree provides `tests/qemu_smoke.py`
   and QEMU is installed, runs `make -C "$LUNAOS_ROOT" test` (kernel selftests).
+
+The native `core_library` suite covers:
+
+- Page helpers, bit search, string operations, integer and float parsing,
+  integer formatting, value-to-size conversion, and xorshift32.
+- Color alpha blending and inversion, and Bresenham line drawing.
+- Terminal initialization, character rendering, scrolling, cursor locking and
+  switching, and control sequences.
+- Bosu border correction, header controls, labels, buttons, taskbar rendering,
+  element hit-testing, and element bounds calculation.
+- Kernel panic diagnostic formatting, including the error message fallback and
+  a full register snapshot.
