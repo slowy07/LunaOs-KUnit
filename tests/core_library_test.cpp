@@ -65,12 +65,14 @@ struct PanicState {
   std::uint64_t r15;
   std::uint64_t rip;
   std::uint64_t rflags;
+  std::array<std::uint64_t, 8> stack;
 };
-static_assert(sizeof(PanicState) == 152);
+static_assert(sizeof(PanicState) == 216);
 static_assert(offsetof(PanicState, rsp) == 64);
 static_assert(offsetof(PanicState, r8) == 72);
 static_assert(offsetof(PanicState, rip) == 136);
 static_assert(offsetof(PanicState, rflags) == 144);
+static_assert(offsetof(PanicState, stack) == 152);
 
 constexpr std::size_t kTerminalWidthPixels = 12;
 constexpr std::size_t kTerminalHeightPixels = 24;
@@ -1955,6 +1957,12 @@ LUNA_KUNIT_TEST(LibraryCore, PanicFormat) {
   state.r15 = 0x6666666666666666ULL;
   state.rip = 0x0000000000101234ULL;
   state.rflags = 0x0000000000000246ULL;
+  state.stack = {
+      0x0123456789ABCDEFULL, 0x0123456789ABCDF0ULL,
+      0x0123456789ABCDF1ULL, 0x0123456789ABCDF2ULL,
+      0x0123456789ABCDF3ULL, 0x0123456789ABCDF4ULL,
+      0x0123456789ABCDF5ULL, 0x0123456789ABCDF6ULL,
+  };
 
   std::array<char, 1024> buffer{};
   buffer.fill('X');
@@ -1974,6 +1982,9 @@ LUNA_KUNIT_TEST(LibraryCore, PanicFormat) {
       "r12=3333333333333333 r13=4444444444444444 r14=5555555555555555 "
       "r15=6666666666666666\n"
       "rip=0000000000101234 rflags=0000000000000246\n"
+      "stack: 0123456789ABCDEF 0123456789ABCDF0 0123456789ABCDF1 "
+      "0123456789ABCDF2 0123456789ABCDF3 0123456789ABCDF4 "
+      "0123456789ABCDF5 0123456789ABCDF6\n"
       "system halted\n";
   LUNA_KUNIT_EXPECT_EQ(output.rax, expected.size());
   LUNA_KUNIT_EXPECT_EQ(std::string(buffer.data()), expected);
@@ -1998,8 +2009,31 @@ LUNA_KUNIT_TEST(LibraryCore, PanicFormat) {
       "r12=0000000000000000 r13=0000000000000000 r14=0000000000000000 "
       "r15=0000000000000000\n"
       "rip=0000000000000000 rflags=0000000000000000\n"
+      "stack: 0000000000000000 0000000000000000 0000000000000000 "
+      "0000000000000000 0000000000000000 0000000000000000 "
+      "0000000000000000 0000000000000000\n"
       "system halted\n";
   LUNA_KUNIT_EXPECT_EQ(empty_output.rax, empty_expected.size());
   LUNA_KUNIT_EXPECT_EQ(std::string(buffer.data()), empty_expected);
   LUNA_KUNIT_EXPECT_EQ(buffer.at(empty_expected.size()), '\0');
+
+  std::string long_message(300, 'A');
+  PanicState long_state{};
+  long_state.message = long_message.c_str();
+  buffer.fill('X');
+  input.rdi = AddressOf(&long_state);
+  input.rsi = AddressOf(buffer.data());
+  const CoreRegisters long_output = Invoke(CoreFunction::kPanicFormat, input);
+  const std::string long_report(buffer.data());
+  LUNA_KUNIT_EXPECT_EQ(long_output.rax, long_report.size());
+  LUNA_KUNIT_EXPECT_EQ(buffer.at(long_output.rax), '\0');
+  LUNA_KUNIT_EXPECT_EQ(buffer.at(long_output.rax + 1), 'X');
+  LUNA_KUNIT_EXPECT_EQ(
+      long_report.find("message: " + std::string(256, 'A') + "\n"),
+      std::string("*** KERNEL PANIC ***\n").size());
+  LUNA_KUNIT_EXPECT_EQ(long_report.find(std::string(257, 'A')), std::string::npos);
+  LUNA_KUNIT_EXPECT_NE(long_report.find("stack: "), std::string::npos);
+  LUNA_KUNIT_EXPECT_EQ(
+      long_report.size() - std::string("system halted\n").size(),
+      long_report.find("system halted\n"));
 }

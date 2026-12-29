@@ -36,5 +36,5 @@ The native `core_library` suite covers:
   switching, and control sequences.
 - Bosu border correction, header controls, labels, buttons, taskbar rendering,
   element hit-testing, and element bounds calculation.
-- Kernel panic diagnostic formatting, including the error message fallback and
-  a full register snapshot.
+- Kernel panic diagnostic formatting, including the error message fallback,
+  bounded long-message truncation, and full register and stack snapshots.
